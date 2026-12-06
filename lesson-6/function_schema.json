@@ -1,0 +1,26 @@
+{
+  "name": "get_cbr_rate",
+  "description": "Возвращает официальный курс валюты Банка России в рублях на указанную дату. Нужен, когда пользователь спрашивает курс или просит перевести сумму в рубли. Ответ содержит rate_rub_per_unit (рублей за 1 единицу валюты) и date_actual — дату фактической публикации (на выходной или праздник ЦБ отдаёт ближайший предыдущий опубликованный день). Сумма в рублях = сумма * rate_rub_per_unit.",
+  "parameters": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "description": "Аргументы функции get_cbr_rate",
+    "properties": {
+      "charge_code": {
+        "type": "string",
+        "description": "Код валюты по ISO 4217",
+        "enum": [
+          "USD", "EUR", "CNY", "GBP", "JPY", "TRY", "INR", "KZT", "UZS", "BYN",
+          "CHF", "SEK", "NOK", "CAD", "AUD", "SGD", "PLN", "AED", "GEL", "AMD"
+        ]
+      },
+      "date": {
+        "type": "string",
+        "description": "Дата курса в формате YYYY-MM-DD (например 2026-12-04)",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      }
+    },
+    "required": ["charge_code", "date"],
+    "additionalProperties": false
+  }
+}
