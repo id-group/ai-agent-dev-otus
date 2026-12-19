@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A2A-демо lesson-9: контекст + streaming</title>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #171e2e; --panel2: #1d2740; --text: #e6ebf5;
+    --muted: #8b97ad; --accent: #4f8cff; --ok: #38b26f; --warn: #e0a63c;
+    --err: #e05c5c; --line: #2a3554;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  header {
+    padding: 14px 22px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  #status { margin-left: auto; font-size: 13px; color: var(--muted); }
+  #status .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--err); margin-right: 6px; vertical-align: middle; }
+  #status.online .dot { background: var(--ok); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 460px);
+    gap: 16px; padding: 16px 22px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; }
+  .panel h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  form { display: flex; gap: 8px; }
+  input[type=text] {
+    flex: 1; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 15px;
+  }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+    padding: 10px 18px; font-size: 15px; cursor: pointer;
+  }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .samples { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .samples button {
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    font-size: 12px; padding: 5px 10px;
+  }
+  .samples button:hover { color: var(--text); border-color: var(--accent); }
+  #answer {
+    white-space: pre-wrap; word-break: break-word; min-height: 120px;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px 14px; margin-top: 14px; font-size: 15px;
+  }
+  #answer:empty::before { content: "Ответ появится здесь по мере генерации…";
+    color: var(--muted); }
+  .cursor { display: inline-block; width: 7px; height: 16px; background: var(--accent);
+    vertical-align: text-bottom; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  #timeline { display: flex; flex-direction: column; gap: 6px;
+    max-height: 68vh; overflow-y: auto; }
+  .event { border-left: 3px solid var(--muted); background: var(--panel2);
+    border-radius: 0 6px 6px 0; padding: 6px 10px; font-size: 13px; }
+  .event .name { font-weight: 600; font-family: Consolas, monospace; }
+  .event .time { color: var(--muted); float: right; font-size: 11px; }
+  .event .data { color: var(--muted); margin-top: 3px; font-family: Consolas, monospace;
+    font-size: 11.5px; white-space: pre-wrap; word-break: break-word; }
+  .event.handoff { border-left-color: var(--accent); }
+  .event.context { border-left-color: var(--ok); }
+  .event.control { border-left-color: var(--warn); }
+  .event.error { border-left-color: var(--err); }
+  .event.error .name { color: var(--err); }
+  .tokenline { color: var(--muted); font-size: 12px; padding: 2px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>A2A-демо: диспетчер + рыночный аналитик</h1>
+  <span class="sub">lesson-9 &mdash; подключение контекста и streaming (SSE)</span>
+  <span id="status"><span class="dot"></span>SSE: подключение…</span>
+</header>
+<main>
+  <section class="panel">
+    <h2>Вопрос</h2>
+    <form id="ask">
+      <input type="text" id="prompt" placeholder="Например: Оцени мой портфель"
+             autocomplete="off" disabled>
+      <button id="send" type="submit" disabled>Спросить</button>
+    </form>
+    <div class="samples">
+      <button type="button" data-q="Оцени мой портфель: что изменилось сегодня?">оценить портфель</button>
+      <button type="button" data-q="Стоит ли докупать юани?">докупить юани</button>
+      <button type="button" data-q="Что такое SSE простыми словами?">вопрос без контекста</button>
+    </div>
+    <h2 style="margin-top:18px">Ответ агента (стрим)</h2>
+    <div id="answer"></div>
+  </section>
+  <section class="panel">
+    <h2>Таймлайн событий SSE</h2>
+    <div id="timeline"></div>
+  </section>
+</main>
+<script>
+"use strict";
+// --- состояние ---
+let clientId = null;
+let streaming = false;
+let tokenCount = 0;
+let tokenLineEl = null;
+
+const $ = (id) => document.getElementById(id);
+const statusEl = $("status"), timelineEl = $("timeline"), answerEl = $("answer");
+
+// группа -> цвет панели
+const GROUPS = {
+  setup: "control", agent_started: "control", agent_finished: "control",
+  context_skipped: "control",
+  a2a_handoff_started: "handoff", a2a_handoff_completed: "handoff",
+  context_requested: "context", context_received: "context",
+  error: "error",
+};
+
+function addEvent(name, dataObj) {
+  const div = document.createElement("div");
+  div.className = "event " + (GROUPS[name] || "control");
+  const time = new Date().toLocaleTimeString("ru-RU");
+  const head = document.createElement("span");
+  head.className = "time"; head.textContent = time;
+  const title = document.createElement("span");
+  title.className = "name"; title.textContent = name;
+  div.append(head, title);
+  if (dataObj !== undefined && name !== "llm_token") {
+    const d = document.createElement("div");
+    d.className = "data";
+    let text = JSON.stringify(dataObj, null, 1);
+    if (text.length > 900) text = text.slice(0, 900) + " …";
+    d.textContent = text;
+    div.append(d);
+  }
+  tokenLineEl = null;
+  timelineEl.append(div);
+  timelineEl.scrollTop = timelineEl.scrollHeight;
+}
+
+function short(obj, keys) {
+  const out = {};
+  for (const k of keys) if (obj && obj[k] !== undefined) out[k] = obj[k];
+  return out;
+}
+
+function setStatus(text, online) {
+  statusEl.textContent = "";
+  const dot = document.createElement("span"); dot.className = "dot";
+  statusEl.append(dot, document.createTextNode("SSE: " + text));
+  statusEl.classList.toggle("online", !!online);
+}
+
+function setBusy(busy) {
+  streaming = busy;
+  $("send").disabled = busy || !clientId;
+  $("prompt").disabled = busy || !clientId;
+  const cur = answerEl.querySelector(".cursor");
+  if (busy && !cur) {
+    const c = document.createElement("span"); c.className = "cursor";
+    answerEl.append(c);
+  } else if (!busy && cur) cur.remove();
+}
+
+// --- SSE-канал ---
+function connect() {
+  const source = new EventSource("/api/events");
+  source.onopen = () => setStatus("соединение установлено", true);
+  source.onerror = () => {
+    clientId = null;
+    setStatus("переподключение…", false);
+    setBusy(false);
+  };
+  const names = Object.keys(GROUPS).concat(["llm_token"]);
+  for (const name of names) {
+    source.addEventListener(name, (e) => {
+      let obj; try { obj = JSON.parse(e.data); } catch (_) { obj = e.data; }
+      handle(name, obj);
+    });
+  }
+}
+
+function handle(name, obj) {
+  switch (name) {
+    case "setup":
+      clientId = obj.clientId;
+      setStatus("сессия " + (clientId || "").slice(0, 8), true);
+      $("prompt").disabled = false; $("send").disabled = false;
+      break;
+    case "agent_started":
+      answerEl.textContent = ""; tokenCount = 0;
+      setBusy(true);
+      addEvent(name, short(obj, ["traceId", "agent", "message"]));
+      break;
+    case "a2a_handoff_started": case "a2a_handoff_completed":
+      addEvent(name, {
+        from: obj.fromAgent, to: obj.toAgent,
+        route: obj.payload && obj.payload.route,
+        reason: obj.payload && obj.payload.reason,
+      });
+      break;
+    case "context_requested":
+      addEvent(name, short(obj, ["to", "url"]));
+      break;
+    case "context_received":
+      addEvent(name, short(obj, ["status", "sources", "totals", "detail"]));
+      break;
+    case "context_skipped":
+      addEvent(name, short(obj, ["reason"]));
+      break;
+    case "llm_token": {
+      tokenCount += 1;
+      const cur = answerEl.querySelector(".cursor");
+      const text = document.createTextNode(obj.token || "");
+      if (cur) answerEl.insertBefore(text, cur); else answerEl.append(text);
+      // счётчик токенов в таймлайне одной строкой
+      if (!tokenLineEl) {
+        tokenLineEl = document.createElement("div");
+        tokenLineEl.className = "tokenline";
+        timelineEl.append(tokenLineEl);
+      }
+      tokenLineEl.textContent = "llm_token x" + tokenCount;
+      timelineEl.scrollTop = timelineEl.scrollHeight;
+      break;
+    }
+    case "agent_finished":
+      addEvent(name, short(obj, ["route", "summary"]));
+      setBusy(false);
+      break;
+    case "error":
+      addEvent(name, short(obj, ["message"]));
+      setBusy(false);
+      break;
+    default:
+      addEvent(name, obj);
+  }
+}
+
+// --- отправка вопроса (202 Accepted, ответ придёт в SSE) ---
+$("ask").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const prompt = $("prompt").value.trim();
+  if (!prompt || !clientId || streaming) return;
+  fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clientId, prompt }),
+  }).then(async (r) => {
+    const body = await r.json().catch(() => ({}));
+    if (r.status !== 202) {
+      addEvent("error", { message: "POST /api/chat -> " + r.status + " " + (body.error || "") });
+    }
+  }).catch((err) => addEvent("error", { message: String(err) }));
+});
+
+document.querySelectorAll(".samples button").forEach((b) => {
+  b.addEventListener("click", () => { $("prompt").value = b.dataset.q; $("prompt").focus(); });
+});
+
+connect();
+</script>
+</body>
+</html>

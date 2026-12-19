@@ -9,6 +9,7 @@
 |---|---|
 | `lesson-3/` | Кейсы 2: агент аналитики данных (два варианта) |
 | `lesson-6/` | ДЗ «Инструменты агента»: внешний инструмент + JSON-схема + SOP + вызов через LLM |
+| `lesson-9/` | ДЗ «Подключение контекста и streaming»: два A2A-агента, контекст по HTTP, SSE-стриминг, UI |
 | `examples/` | Примеры из курса (не версионируется, см. `.gitignore`) |
 
 ### Кейсы (`lesson-3/`)
@@ -230,3 +231,82 @@ PASS  схема функции валидна
 `NETWORK_ERROR`, `TIMEOUT`, `PARSE_ERROR`, `MAX_TOOL_CALLS`, `MAX_STEPS`, `LLM_ERROR`) и
 ограничения — §5–§8 файла `SOP.md`. Runtime исполняет бюджеты: не больше 3 вызовов инструмента
 на вопрос и 5 шагов цикла.
+
+---
+
+## ДЗ «Подключение контекста и streaming» (`lesson-9/`)
+
+Условие: простой источник контекста (файл или API) → подключить к агенту → streaming ответа →
+воспроизводимый сценарий → зафиксировать архитектуру. Тема урока — несколько связанных
+агентов (A2A), поэтому контекст подаёт **второй агент по HTTP**, а ответ модели стримится
+по SSE в браузер и в консоль. Схема повторяет демо вебинара, реализация — Python 3.14,
+только стандартная библиотека.
+
+Два агента:
+
+- **`agent_dispatcher`** (`dispatcher_agent.py`, порт 8000) — UI, SSE-канал `/api/events`,
+  приём вопросов `POST /api/chat` (202), решение маршрута через LLM, A2A-handoff, вызов
+  источника контекста, стриминг финального ответа;
+- **`agent_market_analyst`** (`context_agent.py`, порт 8100) — источник контекста: файл
+  `portfolio.json` + котировки MOEX ISS + курсы ЦБ РФ (оба API без ключа), считает стоимость
+  портфеля в ₽, дневную дельту и нереализованный PnL; отдаёт `/agent-card` и `/analyze`.
+
+### Состав
+
+| Файл | Что внутри |
+|---|---|
+| `common.py` | общее: мини-загрузчик `.env` (паттерн lesson-6), `iter_sse()`/`send_sse()`, JSON-HTTP-клиент, id/timestamp |
+| `context_agent.py` | агент контекста: портфель, MOEX+ЦБ, фикстуры offline, `/agent-card`, `/analyze`, self-test |
+| `dispatcher_agent.py` | диспетчер: HTTP+SSE-сервер, `LlmClient` (stream) и `FakeLlm`, A2A-конверт, пайплайн, `--demo`, self-test |
+| `portfolio.json` | учебный портфель: SBER/GAZP/LKOH + USD/EUR/CNY (кол-во и цена покупки) |
+| `web/index.html` | одностраничный UI: вопрос, стрим ответа, таймлайн SSE-событий (без CDN) |
+| `ARCHITECTURE.md` | фиксация архитектуры: mermaid sequence + блоки, таблица событий, контракты, как заменить источник контекста |
+| `.env.example` | шаблон настроек реальной LLM (OpenCode Go) и URL агента контекста |
+| `demo-live.log`, `demo-offline.log` | логи двух прогонов `--demo` (материал для скриншота/видео) |
+| `screenshots/` | два скриншота UI: маршрут через аналитика и прямой ответ |
+
+### Окружение
+
+- Python 3.14, ставить ничего не нужно. Все команды — из каталога `lesson-9/`.
+- Реальная модель подключается, когда задан `LLM_API_KEY` (в оболочке или в `lesson-9/.env`);
+  без ключа включается `FakeLlm`, а с `--offline-context` контекст берётся из фикстур —
+  сценарий полностью воспроизводится без сети. Скопируйте шаблон и впишите ключ:
+
+```powershell
+Copy-Item .env.example .env      # bash: cp .env.example .env
+```
+
+`.env` в `.gitignore`; значение ключа можно задать ссылкой на переменную окружения
+(`LLM_API_KEY=${OPENCODE_API_KEY}`), чтобы секрет не лежал в файле.
+
+### Варианты запуска
+
+| Команда | Что делает | Сеть | Код возврата |
+|---|---|---|---|
+| `python context_agent.py --self-test` | 18 проверок: парсинг ЦБ/MOEX, расчёты, HTTP-API | нет | 0 / 1 |
+| `python dispatcher_agent.py --self-test` | 20 проверок: SSE-разбор, пайплайн, валидации HTTP | нет | 0 / 1 |
+| `python context_agent.py [--port 8100] [--offline]` | агент контекста как сервис | да / нет | 0 |
+| `python dispatcher_agent.py [--port 8000] [--fake]` | диспетчер как сервис, UI на http://127.0.0.1:8000 | да / нет | 0 |
+| `python dispatcher_agent.py --demo "вопрос"` | оба агента в процессе, timeline + стрим в консоль | да | 0 — `agent_finished`, 1 — `error` |
+| `python dispatcher_agent.py --demo --fake --offline-context` | тот же сценарий полностью офлайн | нет | 0 / 1 |
+
+**Важно для Windows:** при перенаправлении вывода в файл задайте UTF-8, иначе cp1251 спотыкается
+о `₽` (в интерактивной консоли всё читается):
+
+```powershell
+$env:PYTHONIOENCODING = "utf-8"
+```
+
+### Сценарий для видео
+
+1. `python context_agent.py` — виден `agent_market_analyst`, порты 8100.
+2. `python dispatcher_agent.py` — откройте `http://127.0.0.1:8000` (статус SSE: «сессия …»).
+3. Вопрос «Оцени мой портфель: что изменилось сегодня?» → в таймлайне:
+   `agent_started` → `a2a_handoff_started/completed` (конверт с `route: market_analyst`) →
+   `context_requested` → `context_received` (sources `live`, totals в ₽) → `llm_token` ×N в
+   блоке ответа → `agent_finished`.
+4. Вопрос «Что такое SSE простыми словами?» → `context_skipped`, прямого обращения к
+   аналитику нет, ответ стримится.
+5. То же одной командой без браузера: `python dispatcher_agent.py --demo "Оцени мой портфель"`.
+
+Полные контракты, таблица событий, диаграммы и разбор отказоустойчивости — `ARCHITECTURE.md`.

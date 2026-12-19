@@ -1,0 +1,13 @@
+{
+  "description": "Учебный портфель для демо lesson-9. qty — количество бумаг/единиц; buy_price / buy_rate — цена покупки в рублях.",
+  "stocks": [
+    {"symbol": "SBER", "name": "Сбербанк", "qty": 200, "buy_price": 265.4},
+    {"symbol": "GAZP", "name": "Газпром", "qty": 300, "buy_price": 142.8},
+    {"symbol": "LKOH", "name": "Лукойл", "qty": 40, "buy_price": 7120.0}
+  ],
+  "currencies": [
+    {"code": "USD", "name": "доллар США", "qty": 800, "buy_rate": 88.5},
+    {"code": "EUR", "name": "евро", "qty": 400, "buy_rate": 95.2},
+    {"code": "CNY", "name": "китайский юань", "qty": 30000, "buy_rate": 11.9}
+  ]
+}
