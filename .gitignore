@@ -1,4 +1,6 @@
 /examples/
 .env
+__pycache__/
 
 /.idea
+/docs/superpowers/
